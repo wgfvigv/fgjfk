@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Ночной город и спорткар</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { overflow: hidden; background: #070913; font-family: 'Segoe UI', sans-serif; }
+  canvas { display: block; }
+  #ui {
+    position: absolute; top: 20px; left: 20px; color: #fff;
+    background: rgba(12, 16, 33, 0.8); padding: 14px 18px;
+    border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.15);
+    font-size: 14px; line-height: 1.5; backdrop-filter: blur(6px);
+  }
+  b { color: #ff4d6d; }
+</style>
+</head>
+<body>
+
+<div id="ui">
+  🏎️ <b>Автопилот включён</b><br>
+  Зажмите <b>← (Назад)</b> или <b>S</b>, чтобы затормозить.<br>
+  Отпустите, чтобы продолжить движение.
+</div>
+
+<canvas id="scene"></canvas>
+
+<script>
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+let w, h;
+
+function resize() {
+  w = canvas.width = window.innerWidth;
+  h = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+let speed = 6;
+const maxSpeed = 6.5;
+let braking = false;
+let wheelAngle = 0;
+let roadOffset = 0;
+let tick = 0;
+
+window.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft' || e.key === 's' || e.key === 'S' || e.key === 'ы' || e.key === 'Ы') {
+    braking = true;
+  }
+});
+window.addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft' || e.key === 's' || e.key === 'S' || e.key === 'ы' || e.key === 'Ы') {
+    braking = false;
+  }
+});
+
+// Звёзды
+const stars = Array.from({ length: 130 }, () => ({
+  x: Math.random() * 2500,
+  y: Math.random() * 450,
+  r: Math.random() * 1.6 + 0.4,
+  phase: Math.random() * Math.PI * 2
+}));
+
+// Генерация города
+function createCity(count, minH, maxH, bodyCol, winCols) {
+  let x = 0;
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    const bw = 70 + Math.random() * 75;
+    const bh = minH + Math.random() * (maxH - minH);
+    const hasSpire = Math.random() > 0.65;
+    const wins = [];
+    for (let wy = 22; wy < bh - 22; wy += 22) {
+      for (let wx = 12; wx < bw - 16; wx += 18) {
+        if (Math.random() > 0.42) {
+          wins.push({
+            x: wx,
+            y: wy,
+            col: winCols[Math.floor(Math.random() * winCols.length)]
+          });
+        }
+      }
+    }
+    list.push({ x, w: bw, h: bh, bodyCol, wins, hasSpire });
+    x += bw + 6;
+  }
+  return { list, total: x };
+}
+
+const farCity = createCity(35, 200, 410, '#0f1429', ['#ffd166', '#fca311']);
+const nearCity = createCity(35, 120, 290, '#161e3d', ['#72efdd', '#4cc9f0', '#ffe66d']);
+
+function drawCity(city, gy, parallax) {
+  city.list.forEach(b => {
+    b.x -= speed * parallax;
+    if (b.x + b.w < 0) b.x += city.total;
+    if (b.x < w) {
+      const ty = gy - b.h;
+      ctx.fillStyle = b.bodyCol;
+      ctx.fillRect(b.x, ty, b.w, b.h);
+
+      // Шпиль на крыше с красным маячком
+      if (b.hasSpire) {
+        ctx.fillRect(b.x + b.w / 2 - 2, ty - 28, 4, 28);
+        if (Math.sin(tick * 0.08) > 0) {
+          ctx.fillStyle = '#ff2a55';
+          ctx.beginPath();
+          ctx.arc(b.x + b.w / 2, ty - 30, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Окна
+      b.wins.forEach(win => {
+        ctx.fillStyle = win.col;
+        ctx.fillRect(b.x + win.x, ty + win.y, 7, 11);
+      });
+    }
+  });
+}
+
+function drawWheel(x, y, r) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(wheelAngle);
+
+  // Покрышка
+  ctx.fillStyle = '#0e1015';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Обод
+  ctx.strokeStyle = '#3a405a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Диск
+  ctx.fillStyle = '#ced4da';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Спицы
+  ctx.strokeStyle = '#1d2130';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI * 2) / 6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * r * 0.62, Math.sin(a) * r * 0.62);
+    ctx.stroke();
+  }
+
+  // Центр
+  ctx.fillStyle = '#ff2a55';
+  ctx.beginPath();
+  ctx.arc(0, 0, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function animate() {
+  tick++;
+  const gy = h * 0.78;
+
+  // Плавное торможение и разгон
+  if (braking) {
+    speed = Math.max(0, speed - 0.14);
+  } else {
+    speed = Math.min(maxSpeed, speed + 0.08);
+  }
+  wheelAngle += speed * 0.048;
+
+  // 1. Ночное небо
+  const sky = ctx.createLinearGradient(0, 0, 0, gy);
+  sky.addColorStop(0, '#050711');
+  sky.addColorStop(0.55, '#101736');
+  sky.addColorStop(1, '#1e2b5c');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, gy);
+
+  // 2. Мерцающие звёзды
+  stars.forEach(s => {
+    const alpha = 0.4 + 0.6 * Math.abs(Math.sin(tick * 0.02 + s.phase));
+    ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(s.x % w, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 3. Большая луна
+  const mx = w * 0.82;
+  const my = h * 0.2;
+  const moonGlow = ctx.createRadialGradient(mx, my, 45, mx, my, 170);
+  moonGlow.addColorStop(0, 'rgba(255, 250, 215, 0.35)');
+  moonGlow.addColorStop(1, 'rgba(255, 250, 215, 0)');
+  ctx.fillStyle = moonGlow;
+  ctx.beginPath();
+  ctx.arc(mx, my, 170, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fffbe6';
+  ctx.beginPath();
+  ctx.arc(mx, my, 52, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Кратеры луны
+  ctx.fillStyle = 'rgba(205, 200, 175, 0.45)';
+  ctx.beginPath();
+  ctx.arc(mx - 15, my - 12, 10, 0, Math.PI * 2);
+  ctx.arc(mx + 18, my + 10, 13, 0, Math.PI * 2);
+  ctx.arc(mx - 4, my + 22, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4. Город на фоне
+  drawCity(farCity, gy, 0.14);
+  drawCity(nearCity, gy, 0.32);
+
+  // 5. Дорога
+  ctx.fillStyle = '#181a22';
+  ctx.fillRect(0, gy, w, h - gy);
+  ctx.fillStyle = '#2e3342';
+  ctx.fillRect(0, gy, w, 10);
+
+  roadOffset = (roadOffset - speed) % 110;
+  ctx.fillStyle = '#e2e6f0';
+  for (let x = roadOffset; x < w; x += 110) {
+    ctx.fillRect(x, gy + (h - gy) * 0.48, 60, 6);
+  }
+
+  // 6. Машина
+  const cx = w * 0.24;
+  const bounce = speed > 0.2 ? Math.sin(wheelAngle * 2) * 1.1 : 0;
+  const cy = gy + 18 + bounce;
+
+  // Неоновая подсветка под днищем
+  ctx.fillStyle = 'rgba(0, 245, 212, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 140, groundY = gy + 36, 135, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Свет фар
+  const beam = ctx.createLinearGradient(cx + 275, cy - 22, cx + 620, cy + 10);
+  beam.addColorStop(0, 'rgba(255, 252, 210, 0.55)');
+  beam.addColorStop(1, 'rgba(255, 252, 210, 0)');
+  ctx.fillStyle = beam;
+  ctx.beginPath();
+  ctx.moveTo(cx + 275, cy - 26);
+  ctx.lineTo(cx + 620, cy - 65);
+  ctx.lineTo(cx + 620, cy + 45);
+  ctx.lineTo(cx + 275, cy - 16);
+  ctx.fill();
+
+  // Спойлер
+  ctx.fillStyle = '#14161f';
+  ctx.beginPath();
+  ctx.moveTo(cx + 8, cy - 42);
+  ctx.lineTo(cx - 8, cy - 58);
+  ctx.lineTo(cx + 18, cy - 58);
+  ctx.lineTo(cx + 20, cy - 42);
+  ctx.fill();
+
+  // Кузов (градиент)
+  const bodyGrad = ctx.createLinearGradient(cx, cy - 80, cx, cy);
+  bodyGrad.addColorStop(0, '#ff4d6d');
+  bodyGrad.addColorStop(0.55, '#d90429');
+  bodyGrad.addColorStop(1, '#800016');
+  ctx.fillStyle = bodyGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 12);
+  ctx.lineTo(cx + 5, cy - 42);
+  ctx.quadraticCurveTo(cx + 48, cy - 80, cx + 110, cy - 80);
+  ctx.quadraticCurveTo(cx + 168, cy - 80, cx + 205, cy - 42);
+  ctx.quadraticCurveTo(cx + 270, cy - 38, cx + 282, cy - 15);
+  ctx.lineTo(cx + 278, cy);
+  ctx.lineTo(cx, cy);
+  ctx.fill();
+
+  // Стёкла
+  ctx.fillStyle = '#121626';
+  ctx.beginPath();
+  ctx.moveTo(cx + 50, cy - 44);
+  ctx.quadraticCurveTo(cx + 78, cy - 71, cx + 118, cy - 71);
+  ctx.lineTo(cx + 118, cy - 44);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(cx + 126, cy - 71);
+  ctx.quadraticCurveTo(cx + 164, cy - 69, cx + 195, cy - 44);
+  ctx.lineTo(cx + 126, cy - 44);
+  ctx.fill();
+
+  // Передняя фара
+  ctx.fillStyle = '#fffbe6';
+  ctx.beginPath();
+  ctx.ellipse(cx + 272, cy - 22, 10, 4, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Стоп-сигнал (светится при торможении)
+  const isStopped = braking || speed < 0.4;
+  ctx.fillStyle = isStopped ? '#ff1a1a' : '#800016';
+  ctx.shadowColor = '#ff0000';
+  ctx.shadowBlur = isStopped ? 22 : 0;
+  ctx.fillRect(cx + 1, cy - 36, 9, 11);
+  ctx.shadowBlur = 0;
+
+  // Колёса
+  drawWheel(cx + 58, cy + 2, 25);
+  drawWheel(cx + 225, cy + 2, 25);
+
+  requestAnimationFrame(animate);
+}
+
+animate();
+</script>
+</body>
+</html>
